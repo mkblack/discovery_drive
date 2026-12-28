@@ -66,6 +66,9 @@ public:
     bool isApFallbackActive() const;    // AP is up because STA could not connect (credentials exist)
     const char* getApSsid() const;
     const char* getApPassword() const;
+    // 8..63 printable ASCII characters; saved, used the next time the hotspot starts.
+    // False (nothing changed) if invalid or not saved.
+    bool setApPassword(const String& password);
     const char* getWiFiModeString() const;  // "DISABLED", "AP", "AP_FALLBACK" or "STA"
 
     // Bring up the hotspot alongside STA after this long without a station IP
@@ -91,7 +94,12 @@ private:
     // Roaming configuration
     static constexpr int32_t ROAMING_RSSI_THRESHOLD = -75;       // dBm — trigger roaming scan below this
     static constexpr unsigned long ROAMING_COOLDOWN_MS = 30000;   // 30s between roaming attempts
+    // The driver reports a low signal once per esp_wifi_set_rssi_threshold() call. The
+    // monitor task calls it again when this is due; the wait after an attempt is long
+    // because each one drops the link, also when there is no better access point.
+    static constexpr unsigned long ROAMING_REARM_MS = 300000;
     unsigned long _lastRoamingAttemptMs = 0;
+    std::atomic<unsigned long> _rssiRearmAtMs{0};   // 0 = nothing to re-arm
 
     // AP fallback configuration (see AP_FALLBACK_TIMEOUT_MS above)
     static constexpr unsigned long AP_FALLBACK_MONITOR_PERIOD_MS = 1000;    // monitor task tick
@@ -106,7 +114,9 @@ private:
 
     // Access Point configuration
     const char* _ap_ssid = "discoverydrive_HOTSPOT";
-    const char* _ap_password = "discoverydrive";
+    // NVS "ap_password". The published default is only used until the device has WiFi
+    // credentials: then a random one is generated (first set-up needs a known password)
+    char _ap_password[64] = "discoverydrive";
     char _apIpAddr[16] = "192.168.4.1";
 
     // AP fallback state (shared between event loop, monitor task and web/serial getters)

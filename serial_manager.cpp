@@ -547,10 +547,10 @@ float SerialManager::validateAndCleanElevation(float el) {
 }
 
 float SerialManager::displayElevation(float internalEl) {
-    if (!_motorSensorCtrl.isFlipModeEnabled()) return internalEl;
-    // Sensor angles wrap at 360°; normalize to (-180, 180] before flipping so
-    // values like 359.5° (≈ -0.5° internal) emit ~90.5° in flip rather than -269.5°.
+    // Sensor angles wrap at 360°; normalize to (-180, 180] in every mode, so -10° does
+    // not read as 350° and 359.5° (≈ -0.5° internal) emits ~90.5° in flip, not -269.5°.
     if (internalEl > 180.0f) internalEl -= 360.0f;
+    if (!_motorSensorCtrl.isFlipModeEnabled()) return internalEl;
     return MotorSensorController::internalToFlip(internalEl);
 }
 
@@ -645,6 +645,7 @@ void SerialManager::printStatusInfo() {
         if (_wifiManager->isApActive()) {
             Serial.println("Hotspot SSID: " + String(_wifiManager->getApSsid()));
         }
+        Serial.println("Hotspot Password: " + String(_wifiManager->getApPassword()));
     }
     NetPorts ports = getNetPorts(_preferences);
     Serial.println("HTTP Port: " + String(ports.http));

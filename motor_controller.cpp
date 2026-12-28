@@ -1082,6 +1082,7 @@ bool MotorSensorController::isFaultBlockingMotion() const {
 const char* MotorSensorController::getWindStowStatus() const {
     if (!_windStowActive.load()) return "";
     if (hardStop.load()) return "BLOCKED BY HARD STOP";
+    if (calMode.load()) return "BLOCKED BY CAL MODE";
     if (hasHardFault()) return "BLOCKED BY FAULT";
     bool failedAz = _windStowFailedAz.load();
     bool failedEl = _windStowFailedEl.load();
@@ -1121,6 +1122,20 @@ void MotorSensorController::serviceWindStowWatchdog() {
     uint32_t generation = _windStowGeneration.load();
     bool newStow = (generation != _stowSeenGeneration);
     bool active = _windStowActive.load() && !calMode.load();
+
+    // Cal mode blocks the stow (the controller does not run): warn now and every
+    // STOW_HARD_STOP_LOG_MS
+    if (_windStowActive.load() && !active) {
+        unsigned long now = millis();
+        if (!_stowCalModeLogged || now - _stowCalModeLogMs >= STOW_HARD_STOP_LOG_MS) {
+            _stowCalModeLogged = true;
+            _stowCalModeLogMs = now;
+            _logger.warn("Wind stow required but CAL MODE is on - dish is not protected");
+        }
+    } else {
+        _stowCalModeLogged = false;
+    }
+
     if (newStow || !active) {
         _stowProgress[0].valid = false;
         _stowProgress[1].valid = false;
@@ -1846,7 +1861,10 @@ void MotorSensorController::actuateMotor(const AxisConfig& cfg, AxisState& axis,
 
     // During emergency wind stow, lock EL motor once it has homed
     if (_windStowActive && !cfg.isAzimuth) {
-        if (axis.isMotorLatched->load() || !axis.setPointState->load()) {
+        // setPointState is also cleared while AZ has its turn in single motor mode, so
+        // the real error must be within tolerance too
+        if (axis.isMotorLatched->load() ||
+            (!axis.setPointState->load() && fabs(getAxisError(axis)) <= *cfg.tolerance)) {
             // EL has reached home (latched or within tolerance) — keep it stopped
             setPWM(cfg.pwmPin, 255);
             axis.driveDir->store(0);
@@ -1917,7 +1935,7 @@ MotorSensorController::DirectionResult MotorSensorController::resolveDirection(
                 // Large errors (e.g. from unwind) are not overshoot.
                 *axis.isMotorLatched = true;
                 axis.errorIntegral = 0.0;
-                bool fwd = (axis.dirLockDirection * (*cfg.P) > 0) ^ cfg.invertDir;
+                bool fwd = (axis.dirLockDirection > 0) ^ cfg.invertDir;
                 digitalWrite(cfg.dirPin, fwd ? LOW : HIGH);
                 setPWM(cfg.pwmPin, 255);
                 axis.driveDir->store(0);
@@ -1931,7 +1949,7 @@ MotorSensorController::DirectionResult MotorSensorController::resolveDirection(
         } else {
             // Error agrees with locked direction — mark that dish has been on correct side
             axis.dirLockHasTracked = true;
-            bool fwd = (axis.dirLockDirection * (*cfg.P) > 0) ^ cfg.invertDir;
+            bool fwd = (axis.dirLockDirection > 0) ^ cfg.invertDir;
             digitalWrite(cfg.dirPin, fwd ? LOW : HIGH);
             axis.pendingDriveDir = (fwd ^ cfg.invertDir) ? 1 : -1;
         }
@@ -1950,8 +1968,10 @@ MotorSensorController::SpeedResult MotorSensorController::calculateTargetSpeed(
     // Safety net only (the limits are checked where set and at boot): PWM is 0..255
     int maxAdjustedSpeed = constrain(axis.maxAdjustedSpeed, 0, 255);
 
-    // P-controller: map error magnitude to PWM speed
-    int targetSpeed = minSpeed - constrain(abs(error), maxAdjustedSpeed, minSpeed);
+    // P-controller: map error magnitude to PWM speed, from minSpeed (small error) to the
+    // limit. A limit slower than minSpeed (higher PWM) is used as it is.
+    int speedRange = max(minSpeed - maxAdjustedSpeed, 0);
+    int targetSpeed = minSpeed - constrain(abs(error), 0, speedRange);
     targetSpeed = max(targetSpeed, maxAdjustedSpeed);
     targetSpeed = constrain(targetSpeed, 0, 255);
 
@@ -2256,8 +2276,10 @@ float MotorSensorController::readFilteredAngle(int i2c_addr, AxisState& axis) {
     bool readOk = false;          // read accepted into the filter
     bool neutral = false;         // seeding: fewer than 3 readings yet — no effect on hold state
     bool jumpRejected = false;    // read succeeded on I2C but was rejected by the jump filter
+    bool reseeded = false;        // filter moved to a new position after a hold
 
     if (rawAngle == -999) {
+        axis.reseedStreak = 0;
         // I2C read failed — return previous filtered angle (history is kept)
         if (axis.angleFilterInitialized) {
             result = atan2f(axis.filteredAngleY, axis.filteredAngleX) * 180.0f / PI;
@@ -2299,7 +2321,29 @@ float MotorSensorController::readFilteredAngle(int i2c_addr, AxisState& axis) {
             jumpRejected = true;
             result = filteredRad * 180.0f / PI;
             if (result < 0) result += 360.0f;
+
+            // Held axis: the dish may have moved during the outage. Take the new position
+            // once SENSOR_RECOVERY_READS readings in a row agree with each other.
+            if (!axis.i2cErrorFlag->load()) {
+                axis.reseedStreak = 0;
+            } else {
+                bool agrees = axis.reseedStreak > 0 &&
+                              fabsf(angleDiffDeg(rawAngle, axis.reseedLast)) <= ANGLE_SEED_AGREE_DEG;
+                axis.reseedStreak = agrees ? axis.reseedStreak + 1 : 1;
+                axis.reseedLast = rawAngle;
+                if (axis.reseedStreak >= SENSOR_RECOVERY_READS) {
+                    axis.reseedStreak = 0;
+                    axis.filteredAngleX = cosf(rawRad);
+                    axis.filteredAngleY = sinf(rawRad);
+                    for (float& h : axis.rawHist) h = rawAngle;
+                    result = rawAngle;
+                    jumpRejected = false;
+                    reseeded = true;
+                    readOk = true;
+                }
+            }
         } else {
+            axis.reseedStreak = 0;
             // Median-of-3 in front of the EMA: an in-window garbage reading can't move
             // the filtered angle. Diffs are taken against the current filtered angle.
             pushRawHistory(axis, rawAngle);
@@ -2369,6 +2413,11 @@ float MotorSensorController::readFilteredAngle(int i2c_addr, AxisState& axis) {
     }
 
     xSemaphoreGive(_getAngleMutex);
+
+    if (reseeded) {
+        _logger.warn(String((&axis == &_az) ? "AZ" : "EL") + " moved while its sensor was unreadable - new sensor angle " +
+                     String(rawAngle, 2) + "° accepted");
+    }
 
     if (holdLog != HOLD_LOG_NONE) {
         const char* name = (&axis == &_az) ? "AZ" : "EL";

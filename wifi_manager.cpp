@@ -21,6 +21,7 @@
  
 #include "wifi_manager.h"
 #include "net_ports.h"
+#include <esp_random.h>
 
 // Static member initialization
 WiFiManager* WiFiManager::_instance = nullptr;
@@ -42,6 +43,7 @@ static void logEspError(Logger& logger, const char* what, esp_err_t err) {
 void WiFiManager::begin() {
     safeCopy(_hostname, _preferences.getString("hostname", "discoverydrive").c_str(), sizeof(_hostname));
     _httpPort = getNetPorts(_preferences).http;
+    safeCopy(_ap_password, _preferences.getString("ap_password", _ap_password).c_str(), sizeof(_ap_password));
 
     // Station MAC from the chip's eFuse: needs no WiFi driver, so it is known with WiFi
     // disabled and in hotspot mode too
@@ -184,6 +186,19 @@ void WiFiManager::connectToWiFi() {
         ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20));
         ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(84));
 
+        // Device's own hotspot password, generated once (after the WiFi start, so the
+        // radio feeds the random number generator). Shown on the web page and in STATUS.
+        if (!_preferences.isKey("ap_password")) {
+            static const char CHARS[] = "abcdefghijkmnpqrstuvwxyz23456789";   // 32, no l/o/0/1
+            char generated[13];
+            for (int i = 0; i < 12; i++) generated[i] = CHARS[esp_random() & 31];
+            generated[12] = '\0';
+            if (_preferences.putString("ap_password", generated) != 0) {
+                safeCopy(_ap_password, generated, sizeof(_ap_password));
+                _logger.warn("New hotspot password generated - see WiFi Setup on the web page or STATUS over serial");
+            }
+        }
+
         // Watch for a STA that never (re)connects and bring up the hotspot
         // so the user can fix the credentials (also covers EMC web UI mode)
         _hasCredentials = true;
@@ -301,6 +316,13 @@ void WiFiManager::monitorTick() {
         if (ch >= 1 && ch <= 13 && ch != _savedStaChannel) {
             _savedStaChannel = ch;
             _preferences.putInt("wifi_last_ch", ch);
+        }
+
+        // Ask for the next low-signal event (see ROAMING_REARM_MS)
+        unsigned long rearmAt = _rssiRearmAtMs.load();
+        if (rearmAt != 0 && (long)(millis() - rearmAt) >= 0) {
+            _rssiRearmAtMs = 0;
+            esp_wifi_set_rssi_threshold(ROAMING_RSSI_THRESHOLD);
         }
     }
 
@@ -522,6 +544,18 @@ const char* WiFiManager::getApPassword() const {
     return _ap_password;
 }
 
+bool WiFiManager::setApPassword(const String& password) {
+    if (password.length() < 8 || password.length() > 63) return false;
+    for (size_t i = 0; i < password.length(); i++) {
+        if (password[i] < 0x20 || password[i] > 0x7E) return false;
+    }
+    if (_preferences.putString("ap_password", password) == 0) return false;
+    xSemaphoreTake(_wifiStateMutex, portMAX_DELAY);   // held while the fallback hotspot starts
+    safeCopy(_ap_password, password.c_str(), sizeof(_ap_password));
+    xSemaphoreGive(_wifiStateMutex);
+    return true;
+}
+
 const char* WiFiManager::getWiFiModeString() const {
     if (wifiDisabled.load()) return "DISABLED";
     if (_apFallbackActive.load()) return "AP_FALLBACK";
@@ -700,10 +734,12 @@ void WiFiManager::wifi_event_handler(void* arg, esp_event_base_t event_base, int
                 unsigned long now = millis();
                 if (now - inst->_lastRoamingAttemptMs > ROAMING_COOLDOWN_MS) {
                     inst->_lastRoamingAttemptMs = now;
+                    inst->_rssiRearmAtMs = (now + ROAMING_REARM_MS) | 1;
                     inst->_logger.warn("Low RSSI (below " + String(ROAMING_RSSI_THRESHOLD) +
                                        " dBm) — disconnecting to scan for better AP");
                     esp_wifi_disconnect();  // triggers DISCONNECTED event which reconnects to strongest AP
                 } else {
+                    inst->_rssiRearmAtMs = (now + ROAMING_COOLDOWN_MS) | 1;
                     inst->_logger.debug("Low RSSI detected but roaming cooldown active");
                 }
                 break;

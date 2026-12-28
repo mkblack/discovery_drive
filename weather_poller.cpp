@@ -217,6 +217,7 @@ static bool sendWeatherRequest(NetworkClient& client, const char* path) {
 // [0] in a filter applies to every element of the array.
 static void buildResponseFilter(JsonDocument& filter) {
     filter["error"] = true;  // whole object (code + message)
+    filter["location"]["localtime"] = true;
 
     JsonObject current = filter["current"].to<JsonObject>();
     current["last_updated"] = true;
@@ -1040,9 +1041,13 @@ bool WeatherPoller::extractForecastWeather(JsonDocument& doc) {
         return false;
     }
     
-    // Get current time from the API response to find our position
+    // Get current time from the API response to find our position. localtime is the
+    // time of the reply; last_updated can lag it past midnight, so it is only the fallback.
     const char* currentTimeStr = "";
-    if (doc.containsKey("current") && doc["current"].containsKey("last_updated")) {
+    const char* localTimeStr = doc["location"]["localtime"];
+    if (localTimeStr != nullptr) {
+        currentTimeStr = localTimeStr;
+    } else if (doc.containsKey("current") && doc["current"].containsKey("last_updated")) {
         const char* timeStr = doc["current"]["last_updated"];
         if (timeStr != nullptr) {
             currentTimeStr = timeStr;
@@ -1082,11 +1087,11 @@ bool WeatherPoller::extractForecastWeather(JsonDocument& doc) {
             const char* hourTimeStr = hour["time"];
             if (hourTimeStr == nullptr) continue;
 
-            // For today (d==0), skip past/current hours; for tomorrow, include all
-            if (d == 0) {
-                int hourValue = getHourFromTimeString(hourTimeStr);
-                if (hourValue <= currentHour) continue;
-            }
+            // Skip past days, and the past/current hours of today ("YYYY-MM-DD HH:MM":
+            // the dates compare as text, the hour as a number)
+            int dateOrder = strncmp(hourTimeStr, currentTimeStr, 10);
+            if (dateOrder < 0) continue;
+            if (dateOrder == 0 && getHourFromTimeString(hourTimeStr) <= currentHour) continue;
 
             safeCopy(localForecast[forecastCount].time, hourTimeStr, sizeof(localForecast[forecastCount].time));
             localForecast[forecastCount].windSpeed = validateWindSpeed(hour["wind_kph"]);

@@ -116,6 +116,8 @@ void RotctlWifi::handleClientConnection() {
             _rotator_client.stop();
         }
         _rotator_client = newClient;
+        _rxLine = "";
+        _rxOverflow = false;
         IPAddress remote = _rotator_client.remoteIP();
         safeCopy(_clientIpText, remote.toString().c_str(), sizeof(_clientIpText));
         _clientAddr = (uint32_t)remote;   // 0 for an IPv6 client
@@ -196,26 +198,37 @@ void RotctlWifi::handleClientCommands() {
     }
 }
 
+// One complete line, or "" when there is none yet: an unfinished command is kept in
+// _rxLine until its newline arrives and never executed. An over-long line is refused.
 String RotctlWifi::readCommandFromClient() {
-    String request = "";
     unsigned long startMillis = millis();
 
     while (millis() - startMillis < READ_TIMEOUT) {
         while (_rotator_client.available()) {
             char c = _rotator_client.read();
             if (c == '\n') {
+                String request = _rxLine;
+                bool overflow = _rxOverflow;
+                _rxLine = "";
+                _rxOverflow = false;
+                if (overflow) {
+                    _logger.warn("rotctl line longer than 256 characters refused");
+                    _rotator_client.print("RPRT -1\n");
+                    return "";
+                }
                 request.trim();  // Strip \r and any whitespace
                 return request;
             }
-            if (request.length() < 256) {
-                request += c;
+            if (_rxLine.length() < 256) {
+                _rxLine += c;
+            } else {
+                _rxOverflow = true;
             }
         }
         delay(1);  // Yield CPU to other tasks while waiting for more data
     }
 
-    request.trim();
-    return request;
+    return "";
 }
 
 void RotctlWifi::handleDumpStateCommand() {
@@ -235,8 +248,9 @@ void RotctlWifi::handleDumpStateCommand() {
 
     const float minAz = -360.0f;
     const float maxAz =  360.0f;
-    const float minEl =    0.0f;
-    const float maxEl =   90.0f;
+    const bool flipMode = _motorSensorCtrl.isFlipModeEnabled();
+    const float minEl = (!flipMode && _motorSensorCtrl.isExtendedElEnabled()) ? -90.0f : 0.0f;
+    const float maxEl = flipMode ? 180.0f : 90.0f;
 
     String resp;
     resp.reserve(120);
@@ -254,6 +268,10 @@ void RotctlWifi::handleDumpStateCommand() {
 }
 
 void RotctlWifi::handleDumpCapsCommand() {
+    const bool flipMode = _motorSensorCtrl.isFlipModeEnabled();
+    const float minEl = (!flipMode && _motorSensorCtrl.isExtendedElEnabled()) ? -90.0f : 0.0f;
+    const float maxEl = flipMode ? 180.0f : 90.0f;
+
     String resp;
     resp.reserve(800);
 
@@ -279,8 +297,8 @@ void RotctlWifi::handleDumpCapsCommand() {
     resp += "Extra parameters:\n";
     resp += "Min Azimuth:\t-360.00\n";
     resp += "Max Azimuth:\t360.00\n";
-    resp += "Min Elevation:\t0.00\n";
-    resp += "Max Elevation:\t90.00\n";
+    resp += "Min Elevation:\t" + String(minEl, 2) + "\n";
+    resp += "Max Elevation:\t" + String(maxEl, 2) + "\n";
     resp += "Has priv data:\tN\n";
     resp += "Has Init:\tN\n";
     resp += "Has Cleanup:\tN\n";
@@ -346,15 +364,11 @@ void RotctlWifi::handlePositionCommand(const String& request) {
 void RotctlWifi::handleGetPositionCommand() {
     float el = _motorSensorCtrl.getCorrectedAngleEl();
 
-    // Hack to stop it breaking displays in satdump when el sits at ~359.99 instead of 0
-    if (el > 359) {
-        el = 0;
-    }
+    // Sensor angles wrap at 360°: normalize to (-180, 180] in every mode (-10° reads as
+    // 350, and ~359.99 instead of 0 breaks displays in satdump)
+    if (el > 180.0f) el -= 360.0f;
 
     if (_motorSensorCtrl.isFlipModeEnabled()) {
-        // Normalize internal angle to (-180, 180] before translating, otherwise
-        // sensor readings near 360° (e.g. 359.5 = -0.5°) would emit absurd flip values.
-        if (el > 180.0f) el -= 360.0f;
         el = MotorSensorController::internalToFlip(el);
     }
 

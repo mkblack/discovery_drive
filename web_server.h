@@ -279,6 +279,8 @@ private:
     // The web login check for the current request: true when the login is off
     // (username or password blank) or the request carries the right credentials
     bool isRequestAuthorized();
+    // True when a page of another website sent the current request (Origin header)
+    bool isCrossSiteRequest();
     // End of a handler that restarts: closes its connection and the listening
     // socket (no connection left waiting for a reply), waits 1 s, restarts
     void restartAfterResponse();

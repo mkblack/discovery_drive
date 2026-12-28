@@ -80,6 +80,8 @@ private:
     bool _listening = false;
     bool _listenErrorLogged = false;                 // one ERROR per enable
     WiFiClient _rotator_client;                      // ReadWiFi task only
+    String _rxLine;                                  // ReadWiFi task only: command received so far
+    bool _rxOverflow = false;                        // ReadWiFi task only: line too long, discarded up to its newline
     // Set on accept, cleared in disconnectClient() (ReadWiFi task); read by the
     // web and Stellarium tasks. _clientAddr is the IPv4 address of the attached
     // client (0 for an IPv6 client) and is only meaningful while attached.

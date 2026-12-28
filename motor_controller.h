@@ -146,7 +146,7 @@ public:
     bool isWindStowActive();
     bool isOverPowerBackoffActive() const { return _overPowerBackoff.load(); }
     void performWindStow();
-    // "" when no stow, else "BLOCKED BY HARD STOP" (takes precedence), "MOVING",
+    // "" when no stow, else "BLOCKED BY HARD STOP" (takes precedence), "BLOCKED BY CAL MODE", "MOVING",
     // "STOWED", "FAILED AZ", "FAILED EL", "FAILED AZ+EL" or "BLOCKED BY FAULT"
     const char* getWindStowStatus() const;
     // Latched faults that make the rotator unsafe to move at all (everything that
@@ -502,6 +502,11 @@ private:
         uint8_t rawHistCount = 0;
         uint8_t rawHistNext = 0;             // index of the slot the next reading goes to
 
+        // Re-seeding while held: readings outside the jump window that agree with
+        // the one before (the axis moved during the outage)
+        float reseedLast = 0.0f;
+        uint8_t reseedStreak = 0;
+
         // Deferred sensor start-up (begin() / control task only)
         bool magnetChecked = false;          // STATUS register read successfully (confirmed)
         unsigned long lastStatusTryMs = 0;   // last deferred STATUS read attempt
@@ -760,7 +765,7 @@ private:
     static constexpr uint8_t HALT_EL = 0x02;
     static constexpr unsigned long HARD_STOP_REFUSE_LOG_MS = 10000;   // refused-command log interval (hard stop, over-power backoff)
     static constexpr unsigned long WIND_STOW_REFUSE_LOG_MS = 60000;   // refused-command log interval during a wind stow
-    static constexpr unsigned long STOW_HARD_STOP_LOG_MS = 60000;     // "stow blocked by hard stop" reminder
+    static constexpr unsigned long STOW_HARD_STOP_LOG_MS = 60000;     // "stow blocked by hard stop / cal mode" reminder
     std::atomic<uint8_t> _haltRequest{0};               // set by haltMotion()/setHardStop() (any task) and the over-power backoff (safety task), consumed by the control task
     std::atomic<unsigned long> _hardStopRefuseLogMs{0}; // 0 = nothing logged yet
     std::atomic<unsigned long> _backoffRefuseLogMs{0};  // same, position commands refused during an over-power backoff
@@ -769,6 +774,8 @@ private:
     static bool shouldLogRefusal(std::atomic<unsigned long>& lastMs, unsigned long intervalMs);
     unsigned long _stowHardStopLogMs = 0;               // safety task only
     bool _stowHardStopLogged = false;                   // safety task only
+    unsigned long _stowCalModeLogMs = 0;                // safety task only
+    bool _stowCalModeLogged = false;                    // safety task only
     void holdPresentPosition(bool az, bool el);         // any task: setpoints -> present position + manual-command side effects
     void setSetpointsToPresentPosition(bool az, bool el);  // any task: setpoints -> present position only (internal setters)
     void resetAxisMotionState(AxisState& axis, KalmanState& kf, float setpoint);  // control task only

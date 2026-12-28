@@ -322,7 +322,8 @@ void PollStellarium(void *pvParameters){
 
   for(;;)
   {
-    stellariumPoller.runStellariumLoop(serialManager.serialActive, rotctlWifi.hasClient(), wifiManager.wifiConnected);
+    stellariumPoller.runStellariumLoop(serialManager.serialActive, rotctlWifi.hasClient(),
+                                       wifiManager.wifiConnected || wifiManager.isApActive());
     xFrequency = stellariumPoller.getStellariumOn() ? 
             pdMS_TO_TICKS(250) : pdMS_TO_TICKS(1000);
     vTaskDelayUntil(&xLastWakeTime, xFrequency);

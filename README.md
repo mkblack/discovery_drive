@@ -14,9 +14,13 @@ If the device cannot join its saved WiFi network (wrong password, network
 renamed, router replaced), use one of the following.
 
 **Automatic hotspot fallback.** After about 3 minutes without a WiFi
-connection the device starts its own hotspot, `discoverydrive_HOTSPOT`
-(password `discoverydrive`). Connect to it, browse to `http://192.168.4.1`, and
-re-enter your network credentials under WiFi Setup. The device keeps retrying
+connection the device starts its own hotspot, `discoverydrive_HOTSPOT`. Its
+password is shown as "Hotspot Password" under WiFi Setup on the web page, where
+it can be changed, and by `STATUS` over USB serial: write it down. A new device
+uses `discoverydrive` until it is first given a WiFi network and then generates
+its own; if you only ever use the hotspot, set your own password there. Connect
+to the hotspot, browse to `http://192.168.4.1`, and re-enter your network
+credentials under WiFi Setup. The device keeps retrying
 the saved network in the background and turns the hotspot off again once it
 reconnects, so a router that is merely slow to boot after a power cut needs no
 action.

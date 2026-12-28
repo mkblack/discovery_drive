@@ -58,7 +58,7 @@ What happens:
 
 Afterwards:
 
-1) Connect your phone or PC to the WiFi network "discoverydrive_HOTSPOT" (password "discoverydrive").
+1) Connect your phone or PC to the WiFi network "discoverydrive_HOTSPOT". The password is the "Hotspot Password" from WiFi Setup on the web page; if you do not have it, send STATUS over USB serial (19200 baud) to see it. Older firmware uses "discoverydrive".
 2) Browse to http://192.168.4.1 and enter your WiFi name and password under WiFi Setup.
 3) The nvs_backup and nvs_patched files contain your settings, including the old WiFi password. Delete them once the Discovery Drive is working again, and do not share them.
 

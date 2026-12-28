@@ -296,6 +296,19 @@ void WebServerManager::begin() {
         return next();
     });
 
+    // State changes are POST-only, and a POST sent by a page of another site is refused.
+    // Uploads are also checked in their upload callbacks (see the login gate below).
+    static const char* originHeader[] = { "Origin" };
+    server->collectHeaders(originHeader, 1);
+    server->addMiddleware([this](WebServer& srv, Middleware::Callback next) {
+        if (srv.method() != HTTP_GET && isCrossSiteRequest()) {
+            _logger.warn("Request to " + srv.uri() + " refused - sent by another website (" + srv.header("Origin") + ")");
+            srv.send(403, "text/plain", "Refused: request sent by another website");
+            return false;
+        }
+        return next();
+    });
+
     // The web login gate: when a login is set, every request needs it - all routes,
     // the static files and unknown paths alike. Added after the no-store middleware,
     // so a 401 to a GET carries no-store too. Ordinary 401s are not logged (a browser's
@@ -577,7 +590,7 @@ void WebServerManager::setupSystemControlRoutes() {
         server->send(204);
     });
 
-    server->on("/setSerialOutputDisabled", HTTP_GET, [this]() {
+    server->on("/setSerialOutputDisabled", HTTP_POST, [this]() {
         if (server->hasArg("disabled")) {
             String disabledStr = server->arg("disabled");
             bool disabled = (disabledStr == "true");
@@ -661,17 +674,17 @@ void WebServerManager::setupMotorControlRoutes() {
         server->send(200, "text/plain", "Hard stop OFF");
     });
 
-    server->on("/calon", HTTP_GET, [this]() {
+    server->on("/calon", HTTP_POST, [this]() {
         msc.activateCalMode(true);
         server->send(200, "text/plain", "Cal is On");
     });
 
-    server->on("/caloff", HTTP_GET, [this]() {
+    server->on("/caloff", HTTP_POST, [this]() {
         msc.activateCalMode(false);
         server->send(200, "text/plain", "Cal is Off");
     });
 
-    server->on("/calEl", HTTP_GET, [this]() {
+    server->on("/calEl", HTTP_POST, [this]() {
         if (msc.calibrate_elevation()) {
             server->send(200, "text/plain", "Cal Complete");
         } else if (!msc.calMode) {
@@ -681,7 +694,7 @@ void WebServerManager::setupMotorControlRoutes() {
         }
     });
 
-    server->on("/moveAz", HTTP_GET, [this]() {
+    server->on("/moveAz", HTTP_POST, [this]() {
         if (refuseIfHardStop("web calibration jog")) return;
         if (server->hasArg("value")) {
             if (msc.calMode) {
@@ -701,7 +714,7 @@ void WebServerManager::setupMotorControlRoutes() {
         }
     });
 
-    server->on("/moveEl", HTTP_GET, [this]() {
+    server->on("/moveEl", HTTP_POST, [this]() {
         if (refuseIfHardStop("web calibration jog")) return;
         if (server->hasArg("value")) {
             if (msc.calMode) {
@@ -721,35 +734,35 @@ void WebServerManager::setupMotorControlRoutes() {
         }
     });
 
-    server->on("/setSingleMotorModeOn", HTTP_GET, [this]() {
+    server->on("/setSingleMotorModeOn", HTTP_POST, [this]() {
         msc.singleMotorMode = true;
         preferences.putBool("singleMotorMode", msc.singleMotorMode);
         _logger.debug("SingleMotorMode On");
         server->send(200, "text/plain", "SingleMotorMode ON");
     });
 
-    server->on("/setSingleMotorModeOff", HTTP_GET, [this]() {
+    server->on("/setSingleMotorModeOff", HTTP_POST, [this]() {
         msc.singleMotorMode = false;
         preferences.putBool("singleMotorMode", msc.singleMotorMode);
         _logger.debug("SingleMotorMode OFF");
         server->send(200, "text/plain", "SingleMotorMode OFF");
     });
 
-    server->on("/directionLockOn", HTTP_GET, [this]() {
+    server->on("/directionLockOn", HTTP_POST, [this]() {
         msc.setDirectionLockEnabled(true);
         server->send(200, "text/plain", "Direction lock ON");
     });
 
-    server->on("/directionLockOff", HTTP_GET, [this]() {
+    server->on("/directionLockOff", HTTP_POST, [this]() {
         msc.setDirectionLockEnabled(false);
         server->send(200, "text/plain", "Direction lock OFF");
     });
 
-    server->on("/extendedElOn", HTTP_GET, [this]() {
+    server->on("/extendedElOn", HTTP_POST, [this]() {
         msc.setExtendedElEnabled(true);
         server->send(200, "text/plain", "Extended elevation ON");
     });
-    server->on("/extendedElOff", HTTP_GET, [this]() {
+    server->on("/extendedElOff", HTTP_POST, [this]() {
         // Refused (409, reason) while it could latch the EL bounds fault
         String r = msc.setExtendedElEnabled(false);
         if (r.length() > 0) {
@@ -759,38 +772,38 @@ void WebServerManager::setupMotorControlRoutes() {
         server->send(200, "text/plain", "Extended elevation OFF");
     });
 
-    server->on("/flipModeOn", HTTP_GET, [this]() {
+    server->on("/flipModeOn", HTTP_POST, [this]() {
         msc.setFlipModeEnabled(true);
         server->send(200, "text/plain", msc.isFlipModeEnabled() ? "Flip mode ON" : "Flip mode rejected (Negative Elevation off)");
     });
-    server->on("/flipModeOff", HTTP_GET, [this]() {
+    server->on("/flipModeOff", HTTP_POST, [this]() {
         msc.setFlipModeEnabled(false);
         server->send(200, "text/plain", "Flip mode OFF");
     });
 
-    server->on("/autoHomeOn", HTTP_GET, [this]() {
+    server->on("/autoHomeOn", HTTP_POST, [this]() {
         msc.setAutoHomeEnabled(true);
         server->send(200, "text/plain", "Auto-home ON");
     });
-    server->on("/autoHomeOff", HTTP_GET, [this]() {
+    server->on("/autoHomeOff", HTTP_POST, [this]() {
         msc.setAutoHomeEnabled(false);
         server->send(200, "text/plain", "Auto-home OFF");
     });
 
-    server->on("/smoothTrackingOn", HTTP_GET, [this]() {
+    server->on("/smoothTrackingOn", HTTP_POST, [this]() {
         msc.setSmoothTrackingEnabled(true);
         server->send(200, "text/plain", "Smooth tracking ON");
     });
-    server->on("/smoothTrackingOff", HTTP_GET, [this]() {
+    server->on("/smoothTrackingOff", HTTP_POST, [this]() {
         msc.setSmoothTrackingEnabled(false);
         server->send(200, "text/plain", "Smooth tracking OFF");
     });
 
-    server->on("/safeModeOn", HTTP_GET, [this]() {
+    server->on("/safeModeOn", HTTP_POST, [this]() {
         msc.setSafeMode(true);
         server->send(200, "text/plain", "Safe mode ON");
     });
-    server->on("/safeModeOff", HTTP_GET, [this]() {
+    server->on("/safeModeOff", HTTP_POST, [this]() {
         msc.setSafeMode(false);
         server->send(200, "text/plain", "Safe mode OFF");
     });
@@ -861,6 +874,20 @@ void WebServerManager::setupConfigurationRoutes() {
     server->on("/setWiFi", HTTP_POST, [this]() {
         bool hotspotMode = server->hasArg("hotspot");
 
+        // Checked before anything is changed. Both empty: only the channel lock is set
+        bool newCredentials = false;
+        if (!hotspotMode) {
+            bool hasSsid = server->arg("ssid").length() > 0;
+            bool hasPassword = server->arg("password").length() > 0;
+            if (hasSsid != hasPassword) {
+                server->send(400, "text/plain", hasSsid
+                    ? "WiFi not changed: a password is required (open networks are not supported)"
+                    : "WiFi not changed: the network name (SSID) is missing");
+                return;
+            }
+            newCredentials = hasSsid;
+        }
+
         // WiFi channel lock for CE testing (0 = auto, 1-13 = locked)
         bool channelChanged = false;
         if (server->hasArg("wifi_chan_lock")) {
@@ -874,12 +901,12 @@ void WebServerManager::setupConfigurationRoutes() {
         if (hotspotMode) {
             wifi_ssid[0] = '\0';
             wifi_password[0] = '\0';
-        } else if (server->hasArg("ssid") && server->hasArg("password")) {
+        } else if (newCredentials) {
             safeCopy(wifi_ssid, server->arg("ssid").c_str(), sizeof(wifi_ssid));
             safeCopy(wifi_password, server->arg("password").c_str(), sizeof(wifi_password));
         }
 
-        if ((wifi_ssid[0] != '\0' && wifi_password[0] != '\0') || hotspotMode) {
+        if (newCredentials || hotspotMode) {
             preferences.putString("wifi_ssid", wifi_ssid);
             preferences.putString("wifi_password", wifi_password);
             String htmlResponse = createRestartResponse("WiFi Credentials Updated!", "WiFi Credentials Updated! Restarting...");
@@ -892,6 +919,15 @@ void WebServerManager::setupConfigurationRoutes() {
         } else {
             server->send(204);
         }
+    });
+
+    server->on("/setHotspotPassword", HTTP_POST, [this]() {
+        if (!wifiManager.setApPassword(server->arg("hotspotPassword"))) {
+            server->send(400, "text/plain", "The hotspot password must be 8 to 63 plain (ASCII) characters");
+            return;
+        }
+        _logger.info("Hotspot password changed via web interface");
+        server->send(204);
     });
 
     server->on("/setHostname", HTTP_POST, [this]() {
@@ -1023,16 +1059,21 @@ void WebServerManager::setupConfigurationRoutes() {
 
     server->on("/setAdvancedParams", HTTP_POST, [this]() {
         bool updated = false;
-        
-        // Helper lambda for parameter validation and setting
+        bool apply = false;
+        String invalid;
+
+        // Two passes over the parameters: check every value, then set them. One bad
+        // value refuses the request and changes nothing.
         auto setIntParam = [&](const String& argName, auto setter, int minVal, int maxVal) {
             if (server->hasArg(argName)) {
                 String argValue = server->arg(argName);
                 argValue.trim();
                 if (argValue.length() > 0) {
-                    int value = argValue.toInt();
-                    if (value >= minVal && value <= maxVal) {
-                        setter(value);
+                    uint32_t value = 0;
+                    if (!parseUint32Digits(argValue, value) || value < (uint32_t)minVal || value > (uint32_t)maxVal) {
+                        invalid = argName + " must be a whole number from " + String(minVal) + " to " + String(maxVal);
+                    } else if (apply) {
+                        setter((int)value);
                         updated = true;
                     }
                 }
@@ -1044,8 +1085,10 @@ void WebServerManager::setupConfigurationRoutes() {
                 String argValue = server->arg(argName);
                 argValue.trim();
                 if (argValue.length() > 0) {
-                    float value = argValue.toFloat();
-                    if (value >= minVal && value <= maxVal) {
+                    float value = 0.0f;
+                    if (!parseFloat(argValue, value) || value < minVal || value > maxVal) {
+                        invalid = argName + " must be a number from " + String(minVal, 2) + " to " + String(maxVal, 2);
+                    } else if (apply) {
                         setter(value);
                         updated = true;
                     }
@@ -1053,27 +1096,35 @@ void WebServerManager::setupConfigurationRoutes() {
             }
         };
 
-        setIntParam("P_el", [this](int v) { msc.setPEl(v); }, 0, 1000);
-        setIntParam("P_az", [this](int v) { msc.setPAz(v); }, 0, 1000);
-        setIntParam("MIN_EL_SPEED", [this](int v) { msc.setMinElSpeed(v); }, 0, 255);
-        setIntParam("MIN_AZ_SPEED", [this](int v) { msc.setMinAzSpeed(v); }, 0, 255);
-        setIntParam("MAX_FAULT_POWER_AZ", [this](int v) { msc.setMaxPowerFaultAz(v); }, 1, 25);
-        setIntParam("MAX_FAULT_POWER_EL", [this](int v) { msc.setMaxPowerFaultEl(v); }, 1, 25);
-        setIntParam("MAX_FAULT_POWER_TOTAL", [this](int v) { msc.setMaxPowerFaultTotal(v); }, 1, 25);
-        setIntParam("MIN_VOLTAGE_THRESHOLD", [this](int v) { msc.setMinVoltageThreshold(v); }, 1, 20);
-        
-        setFloatParam("MIN_AZ_TOLERANCE", [this](float v) { msc.setMinAzTolerance(v); }, 0.01f, 10.0f);
-        setFloatParam("MIN_EL_TOLERANCE", [this](float v) { msc.setMinElTolerance(v); }, 0.01f, 10.0f);
-        setFloatParam("I_el", [this](float v) { msc.setIEl(v); }, 0.0f, 1000.0f);
-        setFloatParam("I_az", [this](float v) { msc.setIAz(v); }, 0.0f, 1000.0f);
-        setFloatParam("D_el", [this](float v) { msc.setDEl(v); }, 0.0f, 1000.0f);
-        setFloatParam("D_az", [this](float v) { msc.setDAz(v); }, 0.0f, 1000.0f);
-        setIntParam("autoHomeMins", [this](int v) { msc.setAutoHomeTimeout(v); }, 1, 60);
+        for (int pass = 0; pass < 2; pass++) {
+            apply = (pass == 1);
+            setIntParam("P_el", [this](int v) { msc.setPEl(v); }, 0, 1000);
+            setIntParam("P_az", [this](int v) { msc.setPAz(v); }, 0, 1000);
+            setIntParam("MIN_EL_SPEED", [this](int v) { msc.setMinElSpeed(v); }, 0, 255);
+            setIntParam("MIN_AZ_SPEED", [this](int v) { msc.setMinAzSpeed(v); }, 0, 255);
+            setIntParam("MAX_FAULT_POWER_AZ", [this](int v) { msc.setMaxPowerFaultAz(v); }, 1, 25);
+            setIntParam("MAX_FAULT_POWER_EL", [this](int v) { msc.setMaxPowerFaultEl(v); }, 1, 25);
+            setIntParam("MAX_FAULT_POWER_TOTAL", [this](int v) { msc.setMaxPowerFaultTotal(v); }, 1, 25);
+            setIntParam("MIN_VOLTAGE_THRESHOLD", [this](int v) { msc.setMinVoltageThreshold(v); }, 1, 20);
 
-        setFloatParam("smKalQ", [this](float v) { msc.setKalmanQ(v); }, 0.01f, 100.0f);
-        setFloatParam("smKalR", [this](float v) { msc.setKalmanR(v); }, 0.01f, 100.0f);
-        setIntParam("smMinAzSpd", [this](int v) { msc.setMinSmoothAzSpeed(v); }, 0, 255);
-        setIntParam("smMinElSpd", [this](int v) { msc.setMinSmoothElSpeed(v); }, 0, 255);
+            setFloatParam("MIN_AZ_TOLERANCE", [this](float v) { msc.setMinAzTolerance(v); }, 0.01f, 10.0f);
+            setFloatParam("MIN_EL_TOLERANCE", [this](float v) { msc.setMinElTolerance(v); }, 0.01f, 10.0f);
+            setFloatParam("I_el", [this](float v) { msc.setIEl(v); }, 0.0f, 1000.0f);
+            setFloatParam("I_az", [this](float v) { msc.setIAz(v); }, 0.0f, 1000.0f);
+            setFloatParam("D_el", [this](float v) { msc.setDEl(v); }, 0.0f, 1000.0f);
+            setFloatParam("D_az", [this](float v) { msc.setDAz(v); }, 0.0f, 1000.0f);
+            setIntParam("autoHomeMins", [this](int v) { msc.setAutoHomeTimeout(v); }, 1, 60);
+
+            setFloatParam("smKalQ", [this](float v) { msc.setKalmanQ(v); }, 0.01f, 100.0f);
+            setFloatParam("smKalR", [this](float v) { msc.setKalmanR(v); }, 0.01f, 100.0f);
+            setIntParam("smMinAzSpd", [this](int v) { msc.setMinSmoothAzSpeed(v); }, 0, 255);
+            setIntParam("smMinElSpd", [this](int v) { msc.setMinSmoothElSpeed(v); }, 0, 255);
+
+            if (invalid.length() > 0) {
+                server->send(400, "text/plain", invalid);
+                return;
+            }
+        }
 
         if (updated) {
             _logger.info("Advanced parameters updated via web interface");
@@ -1117,8 +1168,12 @@ void WebServerManager::setupConfigurationRoutes() {
             lonStr.trim();
             
             if (latStr.length() > 0 && lonStr.length() > 0) {
-                float lat = latStr.toFloat();
-                float lon = lonStr.toFloat();
+                float lat = 0.0f;
+                float lon = 0.0f;
+                if (!parseFloat(latStr, lat) || !parseFloat(lonStr, lon)) {
+                    server->send(400, "text/plain", "Latitude and longitude must be numbers");
+                    return;
+                }
                 
                 _logger.debug("Received weather location: " + String(lat, 6) + ", " + String(lon, 6));
                 
@@ -1143,17 +1198,17 @@ void WebServerManager::setupConfigurationRoutes() {
         }
     });
 
-    server->on("/weatherOn", HTTP_GET, [this]() {
+    server->on("/weatherOn", HTTP_POST, [this]() {
         weatherPoller.setPollingEnabled(true);
         server->send(200, "text/plain", "Weather polling ON");
     });
 
-    server->on("/weatherOff", HTTP_GET, [this]() {
+    server->on("/weatherOff", HTTP_POST, [this]() {
         weatherPoller.setPollingEnabled(false);
         server->send(200, "text/plain", "Weather polling OFF");
     });
 
-    server->on("/forceWeatherUpdate", HTTP_GET, [this]() {
+    server->on("/forceWeatherUpdate", HTTP_POST, [this]() {
         if (weatherPoller.isLocationConfigured()) {
             weatherPoller.forceUpdate();
             server->send(200, "text/plain", "Weather update forced");
@@ -1164,42 +1219,42 @@ void WebServerManager::setupConfigurationRoutes() {
 
 
     // Wind safety configuration routes
-    server->on("/windSafetyOn", HTTP_GET, [this]() {
+    server->on("/windSafetyOn", HTTP_POST, [this]() {
         weatherPoller.setWindSafetyEnabled(true);
         server->send(200, "text/plain", "Wind safety ON");
     });
 
-    server->on("/windSafetyOff", HTTP_GET, [this]() {
+    server->on("/windSafetyOff", HTTP_POST, [this]() {
         weatherPoller.setWindSafetyEnabled(false);
         server->send(200, "text/plain", "Wind safety OFF");
     });
 
-    server->on("/windBasedHomeOn", HTTP_GET, [this]() {
+    server->on("/windBasedHomeOn", HTTP_POST, [this]() {
         weatherPoller.setWindBasedHomeEnabled(true);
         server->send(200, "text/plain", "Wind-based home positioning ON");
     });
 
-    server->on("/windBasedHomeOff", HTTP_GET, [this]() {
+    server->on("/windBasedHomeOff", HTTP_POST, [this]() {
         weatherPoller.setWindBasedHomeEnabled(false);
         server->send(200, "text/plain", "Wind-based home positioning OFF");
     });
 
-    server->on("/showSunMoonOn", HTTP_GET, [this]() {
+    server->on("/showSunMoonOn", HTTP_POST, [this]() {
         weatherPoller.setShowSunMoon(true);
         server->send(200, "text/plain", "Sun/Moon compass display ON");
     });
 
-    server->on("/showSunMoonOff", HTTP_GET, [this]() {
+    server->on("/showSunMoonOff", HTTP_POST, [this]() {
         weatherPoller.setShowSunMoon(false);
         server->send(200, "text/plain", "Sun/Moon compass display OFF");
     });
 
-    server->on("/unitsImperial", HTTP_GET, [this]() {
+    server->on("/unitsImperial", HTTP_POST, [this]() {
         weatherPoller.setUseImperial(true);
         server->send(200, "text/plain", "Weather units set to Imperial");
     });
 
-    server->on("/unitsMetric", HTTP_GET, [this]() {
+    server->on("/unitsMetric", HTTP_POST, [this]() {
         weatherPoller.setUseImperial(false);
         server->send(200, "text/plain", "Weather units set to Metric");
     });
@@ -1298,13 +1353,13 @@ void WebServerManager::setupConfigurationRoutes() {
 }
 
 void WebServerManager::setupAPIRoutes() {
-    server->on("/stellariumOn", HTTP_GET, [this]() {
+    server->on("/stellariumOn", HTTP_POST, [this]() {
         stellariumPoller.setStellariumOn(true);
         preferences.putBool("stellariumOn", true);
         server->send(200, "text/plain", "Stellarium ON");
     });
 
-    server->on("/stellariumOff", HTTP_GET, [this]() {
+    server->on("/stellariumOff", HTTP_POST, [this]() {
         stellariumPoller.setStellariumOn(false);
         preferences.putBool("stellariumOn", false);
         server->send(200, "text/plain", "Stellarium OFF");
@@ -1312,12 +1367,12 @@ void WebServerManager::setupAPIRoutes() {
 
     // rotctl over WiFi: saved by setEnabled(); the ReadWiFi task opens or closes the
     // port on its next pass, no restart
-    server->on("/rotctlOn", HTTP_GET, [this]() {
+    server->on("/rotctlOn", HTTP_POST, [this]() {
         rotctlWifi.setEnabled(true);
         server->send(200, "text/plain", "Rotctl over WiFi ON");
     });
 
-    server->on("/rotctlOff", HTTP_GET, [this]() {
+    server->on("/rotctlOff", HTTP_POST, [this]() {
         rotctlWifi.setEnabled(false);
         server->send(200, "text/plain", "Rotctl over WiFi OFF");
     });
@@ -1555,6 +1610,7 @@ void WebServerManager::setupAPIRoutes() {
         String savedSsid = preferences.getString("wifi_ssid", "");
         doc["wifissid"] = savedSsid.length() != 0 ? savedSsid : String(wifiManager.getApSsid());
         doc["wifiChanLock"] = preferences.getInt("wifi_chan_lock", 0);
+        doc["hotspotPassword"] = wifiManager.getApPassword();
 
         // Authentication (NVS reads)
         doc["loginUser"] = preferences.getString("loginUser", "");
@@ -1877,9 +1933,9 @@ void WebServerManager::handleFileUpload() {
     // callbacks (chunks, end, abort) are ignored.
     static bool refused = false;
     if (upload.status == UPLOAD_FILE_START) {
-        refused = !isRequestAuthorized();
+        refused = !isRequestAuthorized() || isCrossSiteRequest();
         if (refused) {
-            _logger.warn("Upload refused - login required (/fileupdate)");
+            _logger.warn("Upload refused - login required or sent by another website (/fileupdate)");
             _fileUploadSuccess = false;
             _fileUploadError[0] = '\0';
         }
@@ -2308,9 +2364,9 @@ void WebServerManager::handleFirmwareUpload() {
     // starts an update, keeps no result, and the rest of its callbacks are ignored.
     static bool refused = false;
     if (upload.status == UPLOAD_FILE_START) {
-        refused = !isRequestAuthorized();
+        refused = !isRequestAuthorized() || isCrossSiteRequest();
         if (refused) {
-            _logger.warn("Upload refused - login required (/firmware)");
+            _logger.warn("Upload refused - login required or sent by another website (/firmware)");
             _firmwareUpdateSuccess = false;
             _firmwareUpdateError[0] = '\0';
         }
@@ -2494,6 +2550,15 @@ bool WebServerManager::isRequestAuthorized() {
     xSemaphoreGive(_loginUserMutex);
     if (user[0] == '\0' || pass[0] == '\0') return true;   // login off
     return server->authenticate(user, pass);
+}
+
+// Browsers send Origin with every cross-site POST; it must name the host the request
+// was sent to. No Origin: not a cross-site browser request (curl, scripts), allowed.
+bool WebServerManager::isCrossSiteRequest() {
+    String origin = server->header("Origin");
+    if (origin.length() == 0) return false;
+    int hostStart = origin.indexOf("://");      // "null" (sandboxed page, file) has none
+    return hostStart < 0 || !origin.substring(hostStart + 3).equalsIgnoreCase(server->hostHeader());
 }
 
 // Last step of a handler that restarts the device, called after its reply has been
